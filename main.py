@@ -7,7 +7,7 @@ Requires passwordless SSH from the Deck to the machine (an SSH key or
 Tailscale SSH), plus a sudo rule there that allows `systemctl suspend` without
 a password (see the README). Sleeping and detection are single commands sent
 over SSH; nothing is installed on the machine. Waking only works on the home
-network, because Wake-on-LAN packets don't cross the internet or Tailscale.
+network, because Wake-on-LAN packets don't cross the internet or VPNs.
 """
 import asyncio
 import ipaddress
@@ -23,7 +23,7 @@ DEFAULTS = {
     "name": "Steam Machine",
     "user": "deck",
     "home_address": "",       # IP or name on the home network, e.g. steammachine.local or 192.168.x.x
-    "tailscale_address": "",  # optional, e.g. steammachine or 100.x.y.z
+    "vpn_address": "",        # optional: its address on your VPN (Tailscale, ZeroTier, WireGuard...)
     "mac": "",                # filled in by Detect
     "ssh_key": "",            # optional private key file; empty = SSH's defaults/config
 }
@@ -42,14 +42,15 @@ SLEEP_RULE_CHECK = ("sudo -n -l 2>/dev/null | awk '/NOPASSWD: *\\/usr\\/bin\\/sy
 # queued; the caller then waits for the machine to stop answering.
 SLEEP_CMD = (SLEEP_RULE_CHECK + " || { echo 'sleep rule missing or overridden: see the README' >&2; exit 3; }; "
              "sudo -n systemctl suspend")
-# Detect: name, MAC and IPv4 of the default-route interface, Tailscale IPv4,
+# Detect: name, MAC and IPv4 of the default-route interface, the first VPN
+# address (Tailscale, then ZeroTier/WireGuard/tun/tap/Nebula interfaces),
 # whether that interface is Wi-Fi, and whether the sleep rule is in place.
 DETECT_CMD = ("i=$(ip -4 route show default | sed -n 's/.* dev \\([^ ]*\\).*/\\1/p' | head -n1); "
               "echo name=$(cat /proc/sys/kernel/hostname); "
               "echo iface=$i; "
               "echo mac=$(cat /sys/class/net/$i/address); "
               "echo home_ip=$(ip -4 -o addr show dev $i | sed -n 's/.* inet \\([0-9.]*\\).*/\\1/p' | head -n1); "
-              "echo tailscale_ip=$(ip -4 -o addr show dev tailscale0 2>/dev/null | sed -n 's/.* inet \\([0-9.]*\\).*/\\1/p' | head -n1); "
+              "for d in tailscale0 $(ls /sys/class/net | grep -E '^(zt|wg|tun|tap|nebula)'); do a=$(ip -4 -o addr show dev $d 2>/dev/null | sed -n 's/.* inet \\([0-9.]*\\).*/\\1/p' | head -n1); if [ ${#a} -gt 0 ]; then echo vpn_iface=$d; echo vpn_ip=$a; break; fi; done; "
               "if [ -d /sys/class/net/$i/wireless ]; then echo wired=no; else echo wired=yes; fi; "
               "if " + SLEEP_RULE_CHECK + "; then echo sleep_ready=yes; else echo sleep_ready=no; fi")
 
@@ -58,7 +59,10 @@ def load_settings():
     s = dict(DEFAULTS)
     try:
         with open(SETTINGS_FILE) as f:
-            s.update({k: v for k, v in json.load(f).items() if k in DEFAULTS})
+            saved = json.load(f)
+        if saved.get("tailscale_address") and not saved.get("vpn_address"):   # 1.0.0 name
+            saved["vpn_address"] = saved["tailscale_address"]
+        s.update({k: v for k, v in saved.items() if k in DEFAULTS})
     except (OSError, ValueError):
         pass
     return s
@@ -91,7 +95,7 @@ async def resolve4(host):
 
 
 async def local_networks():
-    """IPv4 networks this Deck is directly on (excluding loopback and Tailscale's /32)."""
+    """IPv4 networks this Deck is directly on (not loopback, not single-address VPN links like Tailscale's /32)."""
     proc = await asyncio.create_subprocess_exec(
         "ip", "-4", "-o", "addr", "show", stdout=asyncio.subprocess.PIPE)
     out, _ = await proc.communicate()
@@ -128,13 +132,13 @@ async def reachable(host, timeout=0.8):
 
 
 async def find_route(s):
-    """Where it answers now: ('home', ip) / ('tailscale', addr) / (None, None)."""
+    """Where it answers now: ('home', ip) / ('vpn', addr) / (None, None)."""
     home_ip, home = await at_home(s)
     checks = []
     if home:
         checks.append(("home", home_ip))
-    if s["tailscale_address"]:
-        checks.append(("tailscale", s["tailscale_address"]))
+    if s["vpn_address"]:
+        checks.append(("vpn", s["vpn_address"]))
     results = await asyncio.gather(*(reachable(h) for _, h in checks))
     for (via, host), ok in zip(checks, results):
         if ok:
@@ -208,10 +212,10 @@ class Plugin:
         return s
 
     async def status(self):
-        """state: awake / asleep / unconfigured; via: home / tailscale;
+        """state: awake / asleep / unconfigured; via: home / vpn;
         wake: direct / none (why in wake_reason: away / no_mac)."""
         s = load_settings()
-        if not s["home_address"] and not s["tailscale_address"]:
+        if not s["home_address"] and not s["vpn_address"]:
             return {"state": "unconfigured", "name": s["name"]}
         _, home = await at_home(s)
         via, _ = await find_route(s)
@@ -231,7 +235,7 @@ class Plugin:
         if (await find_route(s))[0]:
             return {"ok": True, "already": True}
         # Wake routes, tried in order. A relay (e.g. a Raspberry Pi at home
-        # reached over Tailscale) would be added here as a second route.
+        # reached over a VPN) would be added here as a second route.
         if not home:
             return {"ok": False, "reason": "away"}
         if not s["mac"]:
@@ -288,8 +292,8 @@ class Plugin:
             s["mac"] = info["mac"]
         if info.get("home_ip") and not s["home_address"]:
             s["home_address"] = info["home_ip"]
-        if info.get("tailscale_ip") and not s["tailscale_address"]:
-            s["tailscale_address"] = info["tailscale_ip"]
+        if info.get("vpn_ip") and not s["vpn_address"]:
+            s["vpn_address"] = info["vpn_ip"]
         save_settings(s)
         return {"ok": True, "info": info, "settings": s}
 

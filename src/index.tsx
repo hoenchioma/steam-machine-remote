@@ -14,13 +14,13 @@ type Settings = {
   name: string;
   user: string;
   home_address: string;
-  tailscale_address: string;
+  vpn_address: string;
   mac: string;
   ssh_key: string;
 };
 type Status = {
   state: "awake" | "asleep" | "unconfigured";
-  via?: "home" | "tailscale" | null;
+  via?: "home" | "vpn" | null;
   at_home?: boolean;
   wake?: "direct" | "none";
   wake_reason?: "away" | "no_mac" | null;
@@ -83,15 +83,15 @@ function stateText(s: Status | null, action: Action | null): string {
   if (action === "sleep") return "Going to sleep...";
   if (!s) return "Checking...";
   if (s.state === "unconfigured") return "Not set up yet (see Settings below)";
-  if (s.state === "awake") return s.via === "tailscale" ? "Awake (over Tailscale)" : "Awake (home network)";
-  return s.at_home ? "Asleep or off" : "Unreachable (asleep, off, or no Tailscale)";
+  if (s.state === "awake") return s.via === "vpn" ? "Awake (over VPN)" : "Awake (home network)";
+  return s.at_home ? "Asleep or off" : "Unreachable (asleep, off, or VPN down)";
 }
 
 function wakeText(s: Status | null): string | null {
   if (!s || s.state === "unconfigured") return null;
   if (s.wake === "direct") return "Can wake it from here (home network)";
   if (s.wake_reason === "no_mac") return "Can't wake yet: press Detect while it's awake";
-  return "Away from home: can put it to sleep over Tailscale, but can't wake it";
+  return "Away from home: can put it to sleep over your VPN, but can't wake it";
 }
 
 function StatusPanel() {
@@ -156,7 +156,7 @@ function StatusPanel() {
 const FIELDS: { key: keyof Settings; label: string; description: string }[] = [
   { key: "name", label: "Name", description: "Shown in this panel" },
   { key: "home_address", label: "Home address", description: "IP or name on your home network, e.g. steammachine.local or 192.168.x.x" },
-  { key: "tailscale_address", label: "Tailscale address", description: "Optional: lets it sleep and show status when you're away" },
+  { key: "vpn_address", label: "VPN address", description: "Optional (Tailscale, ZeroTier, WireGuard...): lets it sleep and show status when you're away" },
   { key: "user", label: "SSH user", description: "Needs passwordless SSH (a key or Tailscale SSH)" },
   { key: "ssh_key", label: "SSH key file", description: "Optional, e.g. /home/deck/.ssh/id_ed25519" },
   { key: "mac", label: "MAC address", description: "Filled in by Detect; needed to wake it" },

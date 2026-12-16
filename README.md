@@ -28,9 +28,10 @@ It's built for my own setup, so expect some rough edges. Issues and PRs are welc
 - **Wake** the Steam Machine with a Wake-on-LAN packet, and wait until it answers.
 - **Sleep** it remotely: `sudo systemctl suspend` over SSH, which turns the display and
   TV off the same way Steam's power menu does.
-- **Live status:** awake on the home network, awake over Tailscale, or asleep/off.
+- **Live status:** awake on the home network, awake over your VPN, or asleep/off.
 - **Knows when waking can't work.** Wake-on-LAN only works on the same network as the
-  Steam Machine. When you're away (e.g. connected over [Tailscale](https://tailscale.com)),
+  Steam Machine. When you're away and connected over a VPN (e.g.
+  [Tailscale](https://tailscale.com), [ZeroTier](https://www.zerotier.com) or WireGuard),
   it says so: you can still put it to sleep, but you can't wake it.
 - **Detect** fills in the MAC address and addresses for you, over SSH, while it's awake.
 - Nothing is installed on the Steam Machine: sleeping and detecting are single commands
@@ -131,8 +132,8 @@ It isn't on the Decky store, so install it from its release:
 2. Developer → **Install Plugin from URL**, and paste:
    `https://github.com/hoenchioma/steam-machine-remote/releases/latest/download/steam-machine-remote.zip`
 3. Open **Steam Machine Remote** in the Quick Access menu, scroll to **Settings** and fill in
-   the **home address** (and Tailscale address, SSH key file if you made one, e.g.
-   `/home/deck/.ssh/steam-machine`).
+   the **home address** (and its VPN address if you use one, and the SSH key file if you
+   made one, e.g. `/home/deck/.ssh/steam-machine`).
 4. With the Steam Machine awake, press **Detect**. It fills in the MAC address and tells
    you if anything is missing (e.g. the sleep rule).
 
@@ -157,7 +158,7 @@ On first start it opens Settings: fill in the same things as above (the key is e
 | Icon / status | Meaning |
 |---|---|
 | green, *Awake (home network)* | On, and you're on its network |
-| green, *Awake (over Tailscale)* | On, reached over Tailscale: you can sleep it |
+| green, *Awake (over VPN)* | On, reached over your VPN: you can sleep it |
 | grey, *Asleep or off* | You're on its network, so **Wake** works |
 | grey outline, *Unreachable* | You're away from home (or it's off): you can't wake it from here |
 | orange | Not set up yet |
@@ -172,11 +173,16 @@ On first start it opens Settings: fill in the same things as above (the key is e
   is on and the TV is off, SteamOS may treat that as "TV in standby" and suspend again.
 - **Detect says the sleep rule is missing:** redo step 3, then check with `sudo -l`.
 - **Wi-Fi:** Wake-on-LAN usually only works over Ethernet; Detect warns if it's on Wi-Fi.
+- **Another network with the same address range** (e.g. a friend's `192.168.1.x`) looks
+  like home, so Wake is offered; it just times out with "No answer after 60 s".
+- **ZeroTier bridged into your home LAN** gives you an address in the home range even when
+  away, so the apps treat you as home, and Wake actually works (bridging carries broadcasts).
+  VPNs that only *route* to your LAN (e.g. a Tailscale subnet router) don't, so you're "away".
 
 ## Planned
 
 - **Wake relay:** an always-on device at home (e.g. a Raspberry Pi) that you reach over
-  Tailscale and that sends the Wake-on-LAN packet on your behalf, so waking works from
+  your VPN and that sends the Wake-on-LAN packet on your behalf, so waking works from
   anywhere. The apps already try wake routes in order, so it will slot in as a second route.
 
 ## Uninstalling
@@ -191,9 +197,13 @@ On first start it opens Settings: fill in the same things as above (the key is e
 ## How it works
 
 - **Status:** a TCP connection to the Steam Machine's SSH port (22) on its home address
-  (only when you're on that network) and its Tailscale address. Any answer, even a refusal,
-  means it's awake.
-- **At home?** The home address falls inside one of this device's own network ranges.
+  (only when you're on that network) and its VPN address. Any answer, even a refusal,
+  means it's awake. The apps don't care which VPN it is: the VPN address is just a second
+  address to try.
+- **At home?** The home address falls inside one of this device's own network ranges
+  (single-address VPN links, like Tailscale's, don't count). A `.local` home address is
+  looked up with mDNS, which only works on the local network, so away from home it simply
+  doesn't resolve.
 - **Wake:** a Wake-on-LAN magic packet (6 × `FF`, then the MAC 16 times) to the network's
   broadcast address, `255.255.255.255` and the machine's IP, on UDP ports 9 and 7, resent
   every 5 s until it answers (60 s max).
@@ -202,7 +212,8 @@ On first start it opens Settings: fill in the same things as above (the key is e
   background jobs when it disconnects. Gamescope and SteamOS's HDMI-CEC service hook into
   system suspend, so the display and TV go off just like from Steam's power menu.
 - **Detect:** one command over SSH that prints the hostname, MAC and IP of the
-  default-route interface, the Tailscale IP, whether it's Wi-Fi, and whether the sleep rule
+  default-route interface, the first VPN address it finds (Tailscale, then ZeroTier
+  `zt*`, WireGuard `wg*`, `tun*`/`tap*` and Nebula interfaces), whether it's Wi-Fi, and whether the sleep rule
   is in effect (`sudo -n -l`, checking that no later "ALL" rule overrides it).
 
 The plugin (`main.py`, `src/`) and the tray app (`windows/`) share no code but use the same

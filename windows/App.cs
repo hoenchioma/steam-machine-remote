@@ -26,11 +26,11 @@ namespace SteamMachineRemote
         public string Name = "Steam Machine";
         public string User = "deck";
         public string HomeAddress = "";        // IP or name on the home network
-        public string TailscaleAddress = "";   // optional
+        public string VpnAddress = "";         // optional: its address on Tailscale, ZeroTier, WireGuard...
         public string Mac = "";                // filled in by Detect
         public string SshKey = "";             // optional private key file
 
-        public bool Configured { get { return HomeAddress.Trim().Length > 0 || TailscaleAddress.Trim().Length > 0; } }
+        public bool Configured { get { return HomeAddress.Trim().Length > 0 || VpnAddress.Trim().Length > 0; } }
 
         public static string Dir { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SteamMachineRemote"); } }
         static string FilePath { get { return Path.Combine(Dir, "config.ini"); } }
@@ -51,7 +51,8 @@ namespace SteamMachineRemote
                         case "Name": c.Name = v; break;
                         case "User": c.User = v; break;
                         case "HomeAddress": c.HomeAddress = v; break;
-                        case "TailscaleAddress": c.TailscaleAddress = v; break;
+                        case "VpnAddress": c.VpnAddress = v; break;
+                        case "TailscaleAddress": if (c.VpnAddress.Length == 0) c.VpnAddress = v; break;   // 1.0.0 name
                         case "Mac": c.Mac = v; break;
                         case "SshKey": c.SshKey = v; break;
                     }
@@ -69,7 +70,7 @@ namespace SteamMachineRemote
             File.WriteAllLines(FilePath, new[]
             {
                 "Name=" + Name, "User=" + User, "HomeAddress=" + HomeAddress,
-                "TailscaleAddress=" + TailscaleAddress, "Mac=" + Mac, "SshKey=" + SshKey,
+                "VpnAddress=" + VpnAddress, "Mac=" + Mac, "SshKey=" + SshKey,
             });
         }
 
@@ -163,8 +164,8 @@ namespace SteamMachineRemote
                 switch (status.State)
                 {
                     case State.Unconfigured: return "Not set up yet: open Settings";
-                    case State.Awake: return status.Via == "tailscale" ? "Awake (over Tailscale)" : "Awake (home network)";
-                    case State.Asleep: return status.AtHome ? "Asleep or off" : "Unreachable (asleep, off, or no Tailscale)";
+                    case State.Awake: return status.Via == "vpn" ? "Awake (over VPN)" : "Awake (home network)";
+                    case State.Asleep: return status.AtHome ? "Asleep or off" : "Unreachable (asleep, off, or VPN down)";
                     default: return "Checking...";
                 }
             }
@@ -177,7 +178,7 @@ namespace SteamMachineRemote
                 if (status.State == State.Unconfigured || status.State == State.Checking) return null;
                 if (status.CanWake) return "Can wake it from here (home network)";
                 if (status.WakeReason == "no_mac") return "Can't wake yet: run Detect in Settings while it's awake";
-                return "Away from home: can sleep it over Tailscale, but can't wake it";
+                return "Away from home: can sleep it over your VPN, but can't wake it";
             }
         }
 
@@ -311,7 +312,7 @@ namespace SteamMachineRemote
     internal sealed class SettingsForm : Form
     {
         readonly TrayApp app;
-        readonly TextBox name = new TextBox(), home = new TextBox(), tailscale = new TextBox(),
+        readonly TextBox name = new TextBox(), home = new TextBox(), vpn = new TextBox(),
                          user = new TextBox(), key = new TextBox(), mac = new TextBox();
         readonly Label detectInfo = new Label();
         readonly Button detect = new Button(), copySetup = new Button();
@@ -331,7 +332,7 @@ namespace SteamMachineRemote
             int y = 12;
             y = Row("Name (shown in the menu)", name, c.Name, null, y);
             y = Row("Home address: IP or name on your home network", home, c.HomeAddress, "e.g. steammachine.local or 192.168.x.x", y);
-            y = Row("Tailscale address (optional: status and sleep when you're away)", tailscale, c.TailscaleAddress, "e.g. steammachine or 100.x.y.z", y);
+            y = Row("VPN address (optional: status and sleep when you're away)", vpn, c.VpnAddress, "Tailscale, ZeroTier, WireGuard... e.g. steammachine or 100.x.y.z", y);
             y = Row("SSH user (needs passwordless SSH: a key or Tailscale SSH)", user, c.User, "deck", y);
 
             AddLabel("SSH key file (optional; empty = your SSH defaults)", y); y += 20;
@@ -394,7 +395,7 @@ namespace SteamMachineRemote
             var c = app.Cfg.Clone();
             c.Name = name.Text.Trim().Length > 0 ? name.Text.Trim() : "Steam Machine";
             c.HomeAddress = home.Text.Trim();
-            c.TailscaleAddress = tailscale.Text.Trim();
+            c.VpnAddress = vpn.Text.Trim();
             c.User = user.Text.Trim().Length > 0 ? user.Text.Trim() : "deck";
             c.SshKey = key.Text.Trim();
             c.Mac = mac.Text.Trim();
@@ -414,7 +415,7 @@ namespace SteamMachineRemote
                 string v;
                 if (r.Info.TryGetValue("mac", out v) && v.Length > 0) mac.Text = v;
                 if (home.Text.Trim().Length == 0 && r.Info.TryGetValue("home_ip", out v)) home.Text = v;
-                if (tailscale.Text.Trim().Length == 0 && r.Info.TryGetValue("tailscale_ip", out v)) tailscale.Text = v;
+                if (vpn.Text.Trim().Length == 0 && r.Info.TryGetValue("vpn_ip", out v)) vpn.Text = v;
                 string n, wired, ready;
                 r.Info.TryGetValue("name", out n);
                 r.Info.TryGetValue("wired", out wired);
@@ -430,7 +431,7 @@ namespace SteamMachineRemote
 
     internal static class Program
     {
-        public const string Version = "1.0.0";
+        public const string Version = "1.0.1";
         public const string Url = "https://github.com/hoenchioma/steam-machine-remote";
 
         [STAThread]

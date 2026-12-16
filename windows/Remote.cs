@@ -20,7 +20,7 @@ namespace SteamMachineRemote
     internal sealed class Status
     {
         public State State = State.Checking;
-        public string Via;            // "home" / "tailscale" while awake
+        public string Via;            // "home" / "vpn" while awake
         public string Host;           // the address that answered
         public bool AtHome;           // this PC is on the machine's home network
         public bool CanWake;          // AtHome and the MAC is known
@@ -52,7 +52,8 @@ namespace SteamMachineRemote
         // when it disconnects). `systemctl suspend` returns as soon as the suspend is
         // queued; Sleep() then waits for the machine to stop answering.
         const string SleepCmd = SleepRuleCheck + @" || { echo 'sleep rule missing or overridden: see the README' >&2; exit 3; }; sudo -n systemctl suspend";
-        // Detect: name, MAC and IPv4 of the default-route interface, Tailscale IPv4,
+        // Detect: name, MAC and IPv4 of the default-route interface, the first VPN
+        // address (Tailscale, then ZeroTier/WireGuard/tun/tap/Nebula interfaces),
         // whether that interface is Wi-Fi, and whether the sleep rule is in place.
         const string DetectCmd =
             @"i=$(ip -4 route show default | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n1); " +
@@ -60,7 +61,7 @@ namespace SteamMachineRemote
             @"echo iface=$i; " +
             @"echo mac=$(cat /sys/class/net/$i/address); " +
             @"echo home_ip=$(ip -4 -o addr show dev $i | sed -n 's/.* inet \([0-9.]*\).*/\1/p' | head -n1); " +
-            @"echo tailscale_ip=$(ip -4 -o addr show dev tailscale0 2>/dev/null | sed -n 's/.* inet \([0-9.]*\).*/\1/p' | head -n1); " +
+            @"for d in tailscale0 $(ls /sys/class/net | grep -E '^(zt|wg|tun|tap|nebula)'); do a=$(ip -4 -o addr show dev $d 2>/dev/null | sed -n 's/.* inet \([0-9.]*\).*/\1/p' | head -n1); if [ ${#a} -gt 0 ]; then echo vpn_iface=$d; echo vpn_ip=$a; break; fi; done; " +
             @"if [ -d /sys/class/net/$i/wireless ]; then echo wired=no; else echo wired=yes; fi; " +
             @"if " + SleepRuleCheck + @"; then echo sleep_ready=yes; else echo sleep_ready=no; fi";
 
@@ -104,7 +105,7 @@ namespace SteamMachineRemote
             }
         }
 
-        // IPv4 networks this PC is directly on (not loopback, not Tailscale's /32).
+        // IPv4 networks this PC is directly on (not loopback, not single-address VPN links like Tailscale's /32).
         static List<Net> LocalNetworks()
         {
             var nets = new List<Net>();
@@ -154,14 +155,14 @@ namespace SteamMachineRemote
             }
         }
 
-        /// <summary>Where it answers now ("home" first, then "tailscale"), or null.</summary>
+        /// <summary>Where it answers now ("home" first, then "vpn"), or null.</summary>
         static string FindRoute(Config c, out string host)
         {
             bool home;
             var homeIp = HomeIp(c, out home);
             var checks = new List<KeyValuePair<string, string>>();
             if (home) checks.Add(new KeyValuePair<string, string>("home", homeIp.ToString()));
-            if (!string.IsNullOrWhiteSpace(c.TailscaleAddress)) checks.Add(new KeyValuePair<string, string>("tailscale", c.TailscaleAddress.Trim()));
+            if (!string.IsNullOrWhiteSpace(c.VpnAddress)) checks.Add(new KeyValuePair<string, string>("vpn", c.VpnAddress.Trim()));
             var tasks = checks.Select(kv => Task.Run(() => Reachable(kv.Value, 900))).ToArray();
             for (int i = 0; i < checks.Count; i++)
             {
@@ -218,7 +219,7 @@ namespace SteamMachineRemote
             bool home;
             var homeIp = HomeIp(c, out home);
             // Wake routes, tried in order. A relay (e.g. a Raspberry Pi at home
-            // reached over Tailscale) would be added here as a second route.
+            // reached over a VPN) would be added here as a second route.
             if (!home) return Result.Fail("away");
             if (string.IsNullOrWhiteSpace(c.Mac)) return Result.Fail("no_mac");
             var sw = Stopwatch.StartNew();
