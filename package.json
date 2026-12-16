@@ -1,6 +1,6 @@
 {
   "name": "steam-machine-remote",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Wake, sleep and check on a SteamOS machine from a Steam Deck (Decky plugin).",
   "type": "module",
   "private": true,

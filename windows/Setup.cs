@@ -25,7 +25,7 @@ namespace SteamMachineRemoteSetup
 {
     internal static class Setup
     {
-        public const string Version = "1.0.1";
+        public const string Version = "1.0.2";
         public const string Url = "https://github.com/hoenchioma/steam-machine-remote";
         public const string Name = "Steam Machine Remote";
         const string ExeName = "SteamMachineRemote.exe";

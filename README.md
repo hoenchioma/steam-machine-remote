@@ -124,6 +124,27 @@ its own file and survives SteamOS updates. The `zz-` in the name matters: sudo r
 `NOPASSWD: /usr/bin/systemctl suspend`); remove it with
 `sudo rm /etc/sudoers.d/zz-steam-machine-remote`.
 
+### 3b. Steam Machine (optional): wol-guard
+
+If your Steam Machine is connected to a TV with HDMI-CEC, it may wake up and go straight
+back to sleep: on resume SteamOS tries to turn the TV on, and if the TV doesn't answer (it's
+off, you're streaming from another room) and *"TV can put the device to sleep"* is on, SteamOS
+takes that as "the TV went to standby" and suspends again.
+
+wol-guard fixes that without turning the setting off for good: after each network wake it
+switches the setting off for 60 seconds, then back on. It's a tiny user service in your home
+folder (no sudo). Install it on the Steam Machine (Konsole in Desktop Mode, or over SSH):
+
+```bash
+curl -fsSL https://github.com/hoenchioma/steam-machine-remote/releases/latest/download/install-wol-guard.sh | bash
+```
+
+It finds the wired network card itself (`--nic <name>` to choose; `--hold <secs>` to change
+the 60 s). Running it again updates it. Check it with `journalctl --user -u wol-guard -f`:
+after a network wake you'll see `network wake: TV can't put it to sleep for 60s`. Remove it
+with the same command plus `-s -- --uninstall`. If you'd rather read it first, grab
+[`steamos/install-wol-guard.sh`](steamos/install-wol-guard.sh) and run `bash install-wol-guard.sh`.
+
 ### 4a. Steam Deck: the Decky plugin
 
 It isn't on the Decky store, so install it from its release:
@@ -171,6 +192,7 @@ On first start it opens Settings: fill in the same things as above (the key is e
   name lookups are flaky.
 - **Wakes up and goes straight back to sleep:** HDMI-CEC. If "TV can put the device to sleep"
   is on and the TV is off, SteamOS may treat that as "TV in standby" and suspend again.
+  Install wol-guard (setup step 3b).
 - **Detect says the sleep rule is missing:** redo step 3, then check with `sudo -l`.
 - **Wi-Fi:** Wake-on-LAN usually only works over Ethernet; Detect warns if it's on Wi-Fi.
 - **Another network with the same address range** (e.g. a friend's `192.168.1.x`) looks
@@ -192,7 +214,8 @@ On first start it opens Settings: fill in the same things as above (the key is e
   (it asks whether to delete your settings too). For the portable exe, untick
   *Start with Windows* in its menu and delete it and `%APPDATA%\SteamMachineRemote`.
 - **Steam Machine:** `sudo rm /etc/sudoers.d/zz-steam-machine-remote`, and remove the apps'
-  keys from `~/.ssh/authorized_keys`.
+  keys from `~/.ssh/authorized_keys`. If you installed wol-guard, run its installer with
+  `--uninstall` (see step 3b).
 
 ## How it works
 
