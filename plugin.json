@@ -1,0 +1,11 @@
+{
+  "name": "Steam Machine Remote",
+  "author": "hoenchioma",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["wake-on-lan", "remote-play", "power"],
+    "description": "Wake a SteamOS machine over the home network, put it to sleep over SSH, and see whether it's awake.",
+    "image": ""
+  }
+}

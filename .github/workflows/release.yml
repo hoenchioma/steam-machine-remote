@@ -1,0 +1,58 @@
+# Builds the Decky plugin zip and the Windows tray app. On a v* tag it also
+# publishes them (plus SHA256SUMS.txt) as a GitHub release. Run it by hand
+# (Actions -> Release -> Run workflow) to just build and download the artifacts.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  plugin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4          # version from package.json "packageManager"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: bash scripts/package-plugin.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin
+          path: out/steam-machine-remote.zip
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: powershell -ExecutionPolicy Bypass -File windows\build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            windows/dist/SteamMachineRemote-Setup.exe
+            windows/dist/SteamMachineRemote.exe
+          if-no-files-found: error
+
+  release:
+    needs: [plugin, windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - run: cd assets && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY"
+          --title "Steam Machine Remote ${GITHUB_REF_NAME#v}" --generate-notes assets/*
